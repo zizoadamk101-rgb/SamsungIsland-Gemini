@@ -1,4 +1,4 @@
-name: Build Samsung Island APK v2.1
+name: Build Samsung Island APK v3
 
 on:
   push:
@@ -69,8 +69,8 @@ jobs:
                   applicationId = "com.example.samsungisland"
                   minSdk = 29
                   targetSdk = 35
-                  versionCode = 3
-                  versionName = "2.1.0"
+                  versionCode = 4
+                  versionName = "3.0.0"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -179,6 +179,7 @@ jobs:
           package com.example.samsungisland
 
           import android.content.Context
+          import android.media.session.MediaController
           import android.os.Build
           import kotlinx.coroutines.flow.MutableStateFlow
           import kotlinx.coroutines.flow.asStateFlow
@@ -190,54 +191,120 @@ jobs:
               val text: String
           )
 
+          data class IslandMedia(
+              val title: String,
+              val artist: String,
+              val isPlaying: Boolean,
+              val key: String
+          )
+
+          data class IslandTimer(
+              val label: String,
+              val baseTimeMs: Long,
+              val isCountDown: Boolean,
+              val key: String
+          )
+
+          enum class LockEvent { NONE, LOCKED, UNLOCKED }
+
           data class IslandCfg(
               val enabled: Boolean = true,
-              val notificationsOnly: Boolean = false,
-              val hideCompletelyWhenIdle: Boolean = true,
               val notchMode: Boolean = true,
+              val notificationsOnly: Boolean = false,
+              val hideCompletelyWhenIdle: Boolean = false,
+              val enableMusic: Boolean = true,
+              val enableTimer: Boolean = true,
+              val enableLockAnim: Boolean = true,
               val showSeconds: Boolean = false,
               val use24h: Boolean = false,
               val scale: Float = 1.0f,
-              val widthDp: Float = 156f,
+              val widthDp: Float = 160f,
               val heightDp: Float = 36f,
-              val expandedWidthDp: Float = 344f,
-              val expandedHeightDp: Float = 96f,
+              val expandedWidthDp: Float = 348f,
+              val expandedHeightDp: Float = 104f,
               val topOffsetDp: Float = 6f,
               val xOffsetDp: Float = 0f,
-              val camGapDp: Float = 32f,
+              val camGapDp: Float = 34f,
               val durationSec: Float = 4.5f
           )
 
           object IslandState {
               private val _cfg = MutableStateFlow(IslandCfg())
               val cfg = _cfg.asStateFlow()
+
               private val _noti = MutableStateFlow<IslandNoti?>(null)
               val noti = _noti.asStateFlow()
+
+              private val _media = MutableStateFlow<IslandMedia?>(null)
+              val media = _media.asStateFlow()
+
+              private val _timer = MutableStateFlow<IslandTimer?>(null)
+              val timer = _timer.asStateFlow()
+
+              private val _lockEvent = MutableStateFlow(LockEvent.NONE)
+              val lockEvent = _lockEvent.asStateFlow()
+
+              private val _lockSeq = MutableStateFlow(0L)
+              val lockSeq = _lockSeq.asStateFlow()
+
               private val _connected = MutableStateFlow(false)
               val connected = _connected.asStateFlow()
 
+              @Volatile
+              var activeController: MediaController? = null
+
               fun isSamsung() = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
               fun setConnected(v: Boolean) { _connected.value = v }
-              fun show(n: IslandNoti) { _noti.value = n }
-              fun clear() { _noti.value = null }
+
+              fun showNoti(n: IslandNoti) { _noti.value = n }
+              fun clearNoti() { _noti.value = null }
+
+              fun setMedia(m: IslandMedia?, controller: MediaController? = null) {
+                  _media.value = m
+                  activeController = if (m != null) controller else null
+              }
+
+              fun setTimer(t: IslandTimer?) { _timer.value = t }
+
+              fun triggerLock(ev: LockEvent) {
+                  _lockEvent.value = ev
+                  _lockSeq.value = System.currentTimeMillis()
+              }
+
+              fun clearLock() { _lockEvent.value = LockEvent.NONE }
+
+              fun mediaPlayPause() {
+                  val c = activeController ?: return
+                  val isPlaying = _media.value?.isPlaying == true
+                  runCatching {
+                      if (isPlaying) c.transportControls.pause() else c.transportControls.play()
+                  }
+                  _media.value = _media.value?.copy(isPlaying = !isPlaying)
+              }
+
+              fun mediaNext() { runCatching { activeController?.transportControls?.skipToNext() } }
+              fun mediaPrev() { runCatching { activeController?.transportControls?.skipToPrevious() } }
 
               fun load(ctx: Context) {
-                  val p = ctx.getSharedPreferences("island_prefs_v21", Context.MODE_PRIVATE)
+                  val p = ctx.getSharedPreferences("island_prefs_v3", Context.MODE_PRIVATE)
                   _cfg.value = IslandCfg(
                       enabled = p.getBoolean("enabled", true),
-                      notificationsOnly = p.getBoolean("notificationsOnly", false),
-                      hideCompletelyWhenIdle = p.getBoolean("hideCompletelyWhenIdle", true),
                       notchMode = p.getBoolean("notchMode", true),
+                      notificationsOnly = p.getBoolean("notificationsOnly", false),
+                      hideCompletelyWhenIdle = p.getBoolean("hideCompletelyWhenIdle", false),
+                      enableMusic = p.getBoolean("enableMusic", true),
+                      enableTimer = p.getBoolean("enableTimer", true),
+                      enableLockAnim = p.getBoolean("enableLockAnim", true),
                       showSeconds = p.getBoolean("showSeconds", false),
                       use24h = p.getBoolean("use24h", false),
                       scale = p.getFloat("scale", 1.0f),
-                      widthDp = p.getFloat("widthDp", 156f),
+                      widthDp = p.getFloat("widthDp", 160f),
                       heightDp = p.getFloat("heightDp", 36f),
-                      expandedWidthDp = p.getFloat("expandedWidthDp", 344f),
-                      expandedHeightDp = p.getFloat("expandedHeightDp", 96f),
+                      expandedWidthDp = p.getFloat("expandedWidthDp", 348f),
+                      expandedHeightDp = p.getFloat("expandedHeightDp", 104f),
                       topOffsetDp = p.getFloat("topOffsetDp", 6f),
                       xOffsetDp = p.getFloat("xOffsetDp", 0f),
-                      camGapDp = p.getFloat("camGapDp", 32f),
+                      camGapDp = p.getFloat("camGapDp", 34f),
                       durationSec = p.getFloat("durationSec", 4.5f)
                   )
               }
@@ -245,11 +312,14 @@ jobs:
               fun update(ctx: Context, fn: (IslandCfg) -> IslandCfg) {
                   val c = fn(_cfg.value)
                   _cfg.value = c
-                  ctx.getSharedPreferences("island_prefs_v21", Context.MODE_PRIVATE).edit()
+                  ctx.getSharedPreferences("island_prefs_v3", Context.MODE_PRIVATE).edit()
                       .putBoolean("enabled", c.enabled)
+                      .putBoolean("notchMode", c.notchMode)
                       .putBoolean("notificationsOnly", c.notificationsOnly)
                       .putBoolean("hideCompletelyWhenIdle", c.hideCompletelyWhenIdle)
-                      .putBoolean("notchMode", c.notchMode)
+                      .putBoolean("enableMusic", c.enableMusic)
+                      .putBoolean("enableTimer", c.enableTimer)
+                      .putBoolean("enableLockAnim", c.enableLockAnim)
                       .putBoolean("showSeconds", c.showSeconds)
                       .putBoolean("use24h", c.use24h)
                       .putFloat("scale", c.scale)
@@ -270,9 +340,15 @@ jobs:
           package com.example.samsungisland
 
           import androidx.compose.animation.AnimatedContent
+          import androidx.compose.animation.core.FastOutSlowInEasing
+          import androidx.compose.animation.core.LinearEasing
+          import androidx.compose.animation.core.RepeatMode
           import androidx.compose.animation.core.Spring
           import androidx.compose.animation.core.animateDpAsState
+          import androidx.compose.animation.core.animateFloat
           import androidx.compose.animation.core.animateFloatAsState
+          import androidx.compose.animation.core.infiniteRepeatable
+          import androidx.compose.animation.core.rememberInfiniteTransition
           import androidx.compose.animation.core.spring
           import androidx.compose.animation.core.tween
           import androidx.compose.animation.fadeIn
@@ -280,6 +356,7 @@ jobs:
           import androidx.compose.animation.scaleIn
           import androidx.compose.animation.scaleOut
           import androidx.compose.animation.togetherWith
+          import androidx.compose.foundation.Canvas
           import androidx.compose.foundation.background
           import androidx.compose.foundation.border
           import androidx.compose.foundation.clickable
@@ -294,7 +371,13 @@ jobs:
           import androidx.compose.ui.Modifier
           import androidx.compose.ui.draw.alpha
           import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.geometry.CornerRadius
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.geometry.Size
           import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.Path
+          import androidx.compose.ui.graphics.StrokeCap
+          import androidx.compose.ui.graphics.drawscope.Stroke
           import androidx.compose.ui.graphics.graphicsLayer
           import androidx.compose.ui.input.pointer.pointerInput
           import androidx.compose.ui.text.font.FontWeight
@@ -304,89 +387,128 @@ jobs:
           import kotlinx.coroutines.delay
           import java.text.SimpleDateFormat
           import java.util.*
+          import kotlin.math.abs
+
+          private enum class IslandMode {
+              IDLE_CLOCK,
+              IDLE_HIDDEN,
+              LOCK_BADGE,
+              NOTI_EXPANDED,
+              MEDIA_COMPACT,
+              MEDIA_EXPANDED,
+              TIMER_COMPACT
+          }
 
           @Composable
           fun DynamicIslandOverlay() {
               val cfg by IslandState.cfg.collectAsState()
               val noti by IslandState.noti.collectAsState()
-              var expanded by remember { mutableStateOf(false) }
+              val media by IslandState.media.collectAsState()
+              val timer by IslandState.timer.collectAsState()
+              val lockEv by IslandState.lockEvent.collectAsState()
+              val lockSeq by IslandState.lockSeq.collectAsState()
+
+              var userExpandedMedia by remember { mutableStateOf(false) }
 
               if (!cfg.enabled) return
 
+              // Clock ticker
               var clock by remember(cfg.showSeconds, cfg.use24h) {
                   mutableStateOf(fmtClock(cfg.showSeconds, cfg.use24h))
               }
-              LaunchedEffect(cfg.showSeconds, cfg.use24h, cfg.notificationsOnly) {
-                  if (!cfg.notificationsOnly) {
-                      while (true) {
-                          clock = fmtClock(cfg.showSeconds, cfg.use24h)
-                          delay(if (cfg.showSeconds) 500L else 1000L)
-                      }
+              LaunchedEffect(cfg.showSeconds, cfg.use24h) {
+                  while (true) {
+                      clock = fmtClock(cfg.showSeconds, cfg.use24h)
+                      delay(if (cfg.showSeconds) 400L else 1000L)
                   }
               }
 
+              // Timer ticker
+              var timerText by remember { mutableStateOf("00:00") }
+              LaunchedEffect(timer) {
+                  val t = timer ?: return@LaunchedEffect
+                  while (true) {
+                      val now = System.currentTimeMillis()
+                      val diffMs = if (t.isCountDown) maxOf(0L, t.baseTimeMs - now) else abs(now - t.baseTimeMs)
+                      val totalSec = diffMs / 1000L
+                      val mins = totalSec / 60L
+                      val secs = totalSec % 60L
+                      val hrs = mins / 60L
+                      timerText = if (hrs > 0) String.format(Locale.ENGLISH, "%d:%02d:%02d", hrs, mins % 60, secs)
+                      else String.format(Locale.ENGLISH, "%02d:%02d", mins, secs)
+                      delay(500L)
+                  }
+              }
+
+              // Auto-dismiss notification
               LaunchedEffect(noti?.id) {
                   if (noti != null) {
-                      expanded = true
+                      userExpandedMedia = false
                       delay((cfg.durationSec * 1000L).toLong())
-                      expanded = false
-                      delay(420L)
-                      IslandState.clear()
-                  } else {
-                      expanded = false
+                      IslandState.clearNoti()
                   }
               }
 
-              val hideIdle = cfg.notificationsOnly && cfg.hideCompletelyWhenIdle && noti == null && !expanded
+              // Auto-hide unlock icon after 1.6s
+              LaunchedEffect(lockSeq) {
+                  if (lockEv == LockEvent.UNLOCKED) {
+                      delay(1600L)
+                      IslandState.clearLock()
+                  }
+              }
 
-              val liquidSpringDp = spring<androidx.compose.ui.unit.Dp>(
-                  dampingRatio = 0.68f,
-                  stiffness = Spring.StiffnessMediumLow
-              )
-              val liquidSpringFloat = spring<Float>(
+              // Determine active mode by priority
+              val mode = when {
+                  noti != null -> IslandMode.NOTI_EXPANDED
+                  cfg.enableLockAnim && lockEv != LockEvent.NONE -> IslandMode.LOCK_BADGE
+                  cfg.enableMediaActive(media, userExpandedMedia) -> IslandMode.MEDIA_EXPANDED
+                  cfg.enableTimer && timer != null -> IslandMode.TIMER_COMPACT
+                  cfg.enableMusic && media != null -> IslandMode.MEDIA_COMPACT
+                  cfg.notificationsOnly && cfg.hideCompletelyWhenIdle -> IslandMode.IDLE_HIDDEN
+                  else -> IslandMode.IDLE_CLOCK
+              }
+
+              val isExpanded = mode == IslandMode.NOTI_EXPANDED || mode == IslandMode.MEDIA_EXPANDED
+              val isHidden = mode == IslandMode.IDLE_HIDDEN
+
+              val smoothDp = spring<androidx.compose.ui.unit.Dp>(
                   dampingRatio = 0.72f,
                   stiffness = Spring.StiffnessMediumLow
               )
-
-              val targetW = when {
-                  expanded && noti != null -> cfg.expandedWidthDp * cfg.scale
-                  hideIdle -> 34f * cfg.scale
-                  cfg.notificationsOnly -> 76f * cfg.scale
-                  cfg.notchMode -> (cfg.widthDp + 38f) * cfg.scale
-                  else -> cfg.widthDp * cfg.scale
-              }
-
-              val targetH = when {
-                  expanded && noti != null -> cfg.expandedHeightDp * cfg.scale
-                  hideIdle -> 28f * cfg.scale
-                  else -> cfg.heightDp * cfg.scale
-              }
-
-              val w by animateDpAsState(targetW.dp, liquidSpringDp, label = "w")
-              val h by animateDpAsState(targetH.dp, liquidSpringDp, label = "h")
-              val alpha by animateFloatAsState(
-                  targetValue = if (hideIdle) 0f else 1f,
-                  animationSpec = if (hideIdle) tween(260) else liquidSpringFloat,
-                  label = "alpha"
-              )
-              val popScale by animateFloatAsState(
-                  targetValue = if (expanded) 1.0f else if (hideIdle) 0.75f else 1.0f,
-                  animationSpec = liquidSpringFloat,
-                  label = "popScale"
+              val smoothFloat = spring<Float>(
+                  dampingRatio = 0.76f,
+                  stiffness = Spring.StiffnessMediumLow
               )
 
-              // النوتش يبقى ملتصقًا بأعلى الشاشة حتى وقت توسّع الإشعار
-              val topR by animateDpAsState(
-                  if (cfg.notchMode) 0.dp else (30f * cfg.scale).dp,
-                  liquidSpringDp, label = "tr"
-              )
+              val targetW = when (mode) {
+                  IslandMode.NOTI_EXPANDED -> cfg.expandedWidthDp
+                  IslandMode.MEDIA_EXPANDED -> cfg.expandedWidthDp
+                  IslandMode.LOCK_BADGE -> if (lockEv == LockEvent.UNLOCKED) 142f else 112f
+                  IslandMode.TIMER_COMPACT -> cfg.widthDp + 24f
+                  IslandMode.MEDIA_COMPACT -> cfg.widthDp + 28f
+                  IslandMode.IDLE_HIDDEN -> 32f
+                  IslandMode.IDLE_CLOCK -> if (cfg.notificationsOnly) 74f else if (cfg.notchMode) cfg.widthDp + 30f else cfg.widthDp
+              } * cfg.scale
+
+              val targetH = when (mode) {
+                  IslandMode.NOTI_EXPANDED -> cfg.expandedHeightDp
+                  IslandMode.MEDIA_EXPANDED -> cfg.expandedHeightDp + 16f
+                  IslandMode.LOCK_BADGE -> 38f
+                  IslandMode.IDLE_HIDDEN -> 26f
+                  else -> cfg.heightDp
+              } * cfg.scale
+
+              val w by animateDpAsState(targetW.dp, smoothDp, label = "w")
+              val h by animateDpAsState(targetH.dp, smoothDp, label = "h")
+              val alpha by animateFloatAsState(if (isHidden) 0f else 1f, tween(240, easing = FastOutSlowInEasing), label = "a")
+              val pop by animateFloatAsState(if (isHidden) 0.75f else 1f, smoothFloat, label = "pop")
+
+              // النوتش ثابت وملتصق بأعلى الشاشة حتى عند التمدد
+              val topR by animateDpAsState(if (cfg.notchMode) 0.dp else (30f * cfg.scale).dp, smoothDp, label = "tr")
               val botR by animateDpAsState(
-                  if (cfg.notchMode) {
-                      if (expanded) (28f * cfg.scale).dp else (20f * cfg.scale).dp
-                  } else {
-                      if (expanded) (32f * cfg.scale).dp else (30f * cfg.scale).dp
-                  },
-                  liquidSpringDp, label = "br"
+                  if (cfg.notchMode) (if (isExpanded) 28f else 20f).times(cfg.scale).dp
+                  else (if (isExpanded) 34f else 30f).times(cfg.scale).dp,
+                  smoothDp, label = "br"
               )
               val shape = RoundedCornerShape(topR, topR, botR, botR)
 
@@ -395,436 +517,79 @@ jobs:
                       .padding(top = if (cfg.notchMode) 0.dp else cfg.topOffsetDp.dp)
                       .offset(x = cfg.xOffsetDp.dp)
                       .graphicsLayer {
-                          scaleX = popScale
-                          scaleY = popScale
+                          scaleX = pop
+                          scaleY = pop
                       }
                       .alpha(alpha)
                       .size(w, h)
                       .clip(shape)
                       .background(Color.Black)
                       .border(
-                          width = if (expanded && !cfg.notchMode) 0.7.dp else 0.dp,
-                          color = if (expanded && !cfg.notchMode) Color(0x38FFFFFF) else Color.Transparent,
+                          width = if (isExpanded && !cfg.notchMode) 0.7.dp else 0.dp,
+                          color = if (isExpanded && !cfg.notchMode) Color(0x38FFFFFF) else Color.Transparent,
                           shape = shape
                       )
-                      .pointerInput(noti?.id) {
-                          detectVerticalDragGestures { _, dragAmount ->
-                              if (dragAmount < -18f && noti != null) {
-                                  expanded = false
-                                  IslandState.clear()
+                      .pointerInput(mode) {
+                          detectVerticalDragGestures { _, drag ->
+                              if (drag < -16f) {
+                                  if (noti != null) IslandState.clearNoti()
+                                  if (userExpandedMedia) userExpandedMedia = false
                               }
                           }
                       }
                       .clickable(remember { MutableInteractionSource() }, null) {
-                          if (noti != null) expanded = !expanded
+                          when (mode) {
+                              IslandMode.MEDIA_COMPACT -> userExpandedMedia = true
+                              IslandMode.MEDIA_EXPANDED -> userExpandedMedia = false
+                              IslandMode.NOTI_EXPANDED -> IslandState.clearNoti()
+                              else -> Unit
+                          }
                       }
                       .padding(
                           start = (14f * cfg.scale).dp,
                           end = (14f * cfg.scale).dp,
-                          top = if (cfg.notchMode && expanded) (14f * cfg.scale).dp else (6f * cfg.scale).dp,
-                          bottom = (6f * cfg.scale).dp
+                          top = if (cfg.notchMode && isExpanded) (14f * cfg.scale).dp else (5f * cfg.scale).dp,
+                          bottom = (5f * cfg.scale).dp
                       ),
                   contentAlignment = Alignment.Center
               ) {
                   AnimatedContent(
-                      targetState = when {
-                          expanded && noti != null -> "expanded"
-                          cfg.notificationsOnly -> "noti_idle"
-                          else -> "clock_idle"
-                      },
+                      targetState = mode,
                       transitionSpec = {
-                          (fadeIn(tween(220, delayMillis = 50)) + scaleIn(tween(240), initialScale = 0.88f)) togetherWith
-                              (fadeOut(tween(140)) + scaleOut(tween(160), targetScale = 0.90f))
+                          (fadeIn(tween(200, delayMillis = 45)) + scaleIn(tween(240, easing = FastOutSlowInEasing), 0.86f)) togetherWith
+                              (fadeOut(tween(120)) + scaleOut(tween(140), 0.9f))
                       },
-                      label = "content"
-                  ) { mode ->
-                      when (mode) {
-                          "expanded" -> noti?.let { n ->
+                      label = "mode"
+                  ) { m ->
+                      when (m) {
+                          IslandMode.NOTI_EXPANDED -> noti?.let { n ->
                               Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
                                   Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                                       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                          Box(
-                                              Modifier
-                                                  .size((8f * cfg.scale).dp)
-                                                  .clip(CircleShape)
-                                                  .background(Color(0xFF34C759))
-                                          )
-                                          Text(
-                                              text = n.appName,
-                                              color = Color(0xFFAEAEB2),
-                                              fontSize = (11f * cfg.scale).sp,
-                                              fontWeight = FontWeight.SemiBold,
-                                              maxLines = 1
-                                          )
+                                          Box(Modifier.size((8f * cfg.scale).dp).clip(CircleShape).background(Color(0xFF34C759)))
+                                          Text(n.appName, color = Color(0xFFAEAEB2), fontSize = (11f * cfg.scale).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                       }
-                                      Text(
-                                          text = fmtClock(false, cfg.use24h),
-                                          color = Color(0xFF8E8E93),
-                                          fontSize = (10.5f * cfg.scale).sp
-                                      )
+                                      Text(clock, color = Color(0xFF8E8E93), fontSize = (10.5f * cfg.scale).sp)
                                   }
                                   Spacer(Modifier.height((4f * cfg.scale).dp))
-                                  Text(
-                                      text = n.title,
-                                      color = Color.White,
-                                      fontSize = (14f * cfg.scale).sp,
-                                      fontWeight = FontWeight.Bold,
-                                      maxLines = 1,
-                                      overflow = TextOverflow.Ellipsis
-                                  )
+                                  Text(n.title, color = Color.White, fontSize = (14f * cfg.scale).sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                   if (n.text.isNotBlank()) {
-                                      Text(
-                                          text = n.text,
-                                          color = Color(0xFFD1D1D6),
-                                          fontSize = (12f * cfg.scale).sp,
-                                          maxLines = 2,
-                                          overflow = TextOverflow.Ellipsis
-                                      )
+                                      Text(n.text, color = Color(0xFFD1D1D6), fontSize = (12f * cfg.scale).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                   }
                               }
                           }
-                          "noti_idle" -> {
-                              Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
-                                  if (noti != null) {
-                                      Box(
-                                          Modifier
-                                              .size((7f * cfg.scale).dp)
-                                              .clip(CircleShape)
-                                              .background(Color(0xFF34C759))
-                                      )
-                                  }
-                              }
-                          }
-                          else -> {
+                          IslandMode.LOCK_BADGE -> {
                               Row(Modifier.fillMaxSize(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                  LockIconCanvas(unlocked = lockEv == LockEvent.UNLOCKED, sizeDp = 16f * cfg.scale)
+                                  Spacer(Modifier.width((cfg.camGapDp * cfg.scale * 0.7f).dp))
                                   Text(
-                                      text = clock,
-                                      color = Color.White,
-                                      fontSize = ((if (cfg.showSeconds) 11f else 12.5f) * cfg.scale).sp,
-                                      fontWeight = FontWeight.SemiBold,
-                                      maxLines = 1
+                                      text = if (lockEv == LockEvent.UNLOCKED) "مفتوح" else "مقفل",
+                                      color = if (lockEv == LockEvent.UNLOCKED) Color(0xFF34C759) else Color.White,
+                                      fontSize = (11f * cfg.scale).sp,
+                                      fontWeight = FontWeight.SemiBold
                                   )
-                                  Spacer(Modifier.width((cfg.camGapDp * cfg.scale).dp))
-                                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                      Box(
-                                          Modifier
-                                              .size((7f * cfg.scale).dp)
-                                              .clip(CircleShape)
-                                              .background(if (noti != null) Color(0xFF34C759) else Color(0xFF2C2C2E))
-                                      )
-                                      Text(
-                                          text = if (noti != null) "إشعار" else SimpleDateFormat("EEE", Locale.ENGLISH).format(Date()),
-                                          color = if (noti != null) Color(0xFF34C759) else Color(0xFF8E8E93),
-                                          fontSize = (10f * cfg.scale).sp
-                                      )
-                                  }
                               }
                           }
-                      }
-                  }
-              }
-          }
-
-          private fun fmtClock(sec: Boolean, h24: Boolean): String {
-              val p = when {
-                  h24 && sec -> "HH:mm:ss"
-                  h24 -> "HH:mm"
-                  sec -> "h:mm:ss"
-                  else -> "h:mm"
-              }
-              return SimpleDateFormat(p, Locale.ENGLISH).format(Date())
-          }
-          EOF
-
-          cat << 'EOF' > app/src/main/java/com/example/samsungisland/IslandNotificationListener.kt
-          package com.example.samsungisland
-
-          import android.app.Notification
-          import android.service.notification.NotificationListenerService
-          import android.service.notification.StatusBarNotification
-
-          class IslandNotificationListener : NotificationListenerService() {
-              override fun onNotificationPosted(sbn: StatusBarNotification) {
-                  if (!IslandState.isSamsung() || sbn.packageName == packageName) return
-                  val n = sbn.notification ?: return
-                  if ((n.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
-                  val e = n.extras ?: return
-                  val title = e.getString(Notification.EXTRA_TITLE)?.trim().orEmpty()
-                  val text = e.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
-                  if (title.isEmpty() && text.isEmpty()) return
-                  val app = runCatching {
-                      packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
-                  }.getOrDefault("إشعار")
-                  IslandState.show(IslandNoti(appName = app, title = title.ifEmpty { app }, text = text))
-              }
-          }
-          EOF
-
-          cat << 'EOF' > app/src/main/java/com/example/samsungisland/IslandOverlayService.kt
-          package com.example.samsungisland
-
-          import android.accessibilityservice.AccessibilityService
-          import android.graphics.PixelFormat
-          import android.view.Gravity
-          import android.view.WindowManager
-          import android.view.accessibility.AccessibilityEvent
-          import androidx.compose.ui.platform.ComposeView
-          import androidx.lifecycle.*
-          import androidx.savedstate.SavedStateRegistry
-          import androidx.savedstate.SavedStateRegistryController
-          import androidx.savedstate.SavedStateRegistryOwner
-          import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-
-          class IslandOverlayService : AccessibilityService(),
-              LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
-              private var wm: WindowManager? = null
-              private var view: ComposeView? = null
-              private val lc = LifecycleRegistry(this)
-              private val vs = ViewModelStore()
-              private val ss = SavedStateRegistryController.create(this)
-              override val lifecycle: Lifecycle get() = lc
-              override val viewModelStore: ViewModelStore get() = vs
-              override val savedStateRegistry: SavedStateRegistry get() = ss.savedStateRegistry
-
-              override fun onServiceConnected() {
-                  super.onServiceConnected()
-                  if (!IslandState.isSamsung()) { disableSelf(); return }
-                  IslandState.load(this)
-                  IslandState.setConnected(true)
-                  ss.performRestore(null)
-                  lc.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-                  lc.handleLifecycleEvent(Lifecycle.Event.ON_START)
-                  lc.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-                  wm = getSystemService(WINDOW_SERVICE) as WindowManager
-                  val lp = WindowManager.LayoutParams(
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                          WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                      PixelFormat.TRANSLUCENT
-                  ).apply {
-                      gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                      layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                  }
-                  view = ComposeView(this).apply {
-                      setViewTreeLifecycleOwner(this@IslandOverlayService)
-                      setViewTreeViewModelStoreOwner(this@IslandOverlayService)
-                      setViewTreeSavedStateRegistryOwner(this@IslandOverlayService)
-                      setContent { DynamicIslandOverlay() }
-                  }
-                  runCatching { wm?.addView(view, lp) }
-              }
-
-              override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
-              override fun onInterrupt() = Unit
-              override fun onDestroy() {
-                  super.onDestroy()
-                  IslandState.setConnected(false)
-                  view?.let { runCatching { wm?.removeView(it) } }
-                  lc.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
-                  vs.clear()
-              }
-          }
-          EOF
-
-          cat << 'EOF' > app/src/main/java/com/example/samsungisland/MainActivity.kt
-          package com.example.samsungisland
-
-          import android.content.ComponentName
-          import android.content.Context
-          import android.content.Intent
-          import android.os.Build
-          import android.os.Bundle
-          import android.provider.Settings
-          import android.text.TextUtils
-          import androidx.activity.ComponentActivity
-          import androidx.activity.compose.setContent
-          import androidx.compose.foundation.background
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.rememberScrollState
-          import androidx.compose.foundation.shape.CircleShape
-          import androidx.compose.foundation.shape.RoundedCornerShape
-          import androidx.compose.foundation.verticalScroll
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Alignment
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.draw.clip
-          import androidx.compose.ui.graphics.Color
-          import androidx.compose.ui.platform.LocalContext
-          import androidx.compose.ui.platform.LocalLayoutDirection
-          import androidx.compose.ui.text.font.FontWeight
-          import androidx.compose.ui.unit.LayoutDirection
-          import androidx.compose.ui.unit.dp
-          import androidx.compose.ui.unit.sp
-
-          class MainActivity : ComponentActivity() {
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  IslandState.load(this)
-                  setContent {
-                      CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                          MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF0A0A0F), surface = Color(0xFF15151D), primary = Color(0xFF3B82F6))) {
-                              Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                                  if (IslandState.isSamsung()) SettingsUI() else UnsupportedUI()
-                              }
-                          }
-                      }
-                  }
-              }
-          }
-
-          @Composable
-          private fun UnsupportedUI() {
-              Column(Modifier.fillMaxSize().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                  Text("لهواتف سامسونج فقط", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                  Spacer(Modifier.height(10.dp))
-                  Text("الجهاز الحالي غير مدعوم: ${Build.MANUFACTURER} ${Build.MODEL}", color = Color(0xFF9CA3AF))
-              }
-          }
-
-          @Composable
-          private fun SettingsUI() {
-              val ctx = LocalContext.current
-              val cfg by IslandState.cfg.collectAsState()
-              val conn by IslandState.connected.collectAsState()
-              var hasNoti by remember { mutableStateOf(checkNoti(ctx)) }
-              var hasAcc by remember { mutableStateOf(checkAcc(ctx)) }
-              LaunchedEffect(conn) { hasNoti = checkNoti(ctx); hasAcc = checkAcc(ctx) }
-
-              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                  Text("Samsung Island v2.1", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                  Text("نوتش ثابت بالأعلى + إشعارات سلسة — ${Build.MODEL}", fontSize = 13.sp, color = Color(0xFF9CA3AF))
-
-                  Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF15151D))) {
-                      Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                          PermRow("إمكانية الوصول (العرض فوق الكاميرا)", hasAcc || conn) { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                          PermRow("الوصول للإشعارات", hasNoti) { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-                          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                              OutlinedButton({ hasAcc = checkAcc(ctx); hasNoti = checkNoti(ctx) }, Modifier.weight(1f)) { Text("تحديث") }
-                              Button({
-                                  IslandState.show(
-                                      IslandNoti(
-                                          appName = "واتساب",
-                                          title = "تجربة v2.1 في النوتش",
-                                          text = "النوتش ثابت بالأعلى والإشعار يتمدد تحته بسلاسة!"
-                                      )
-                                  )
-                              }, Modifier.weight(1f)) { Text("تجربة إشعار") }
-                          }
-                      }
-                  }
-
-                  Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF15151D))) {
-                      Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                          Text("وضع العرض", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color(0xFF93C5FD))
-                          Tgl("تفعيل التطبيق", cfg.enabled) { v -> IslandState.update(ctx) { it.copy(enabled = v) } }
-                          Tgl("وضع النوتش (ملتصق بالأعلى دائمًا)", cfg.notchMode) { v -> IslandState.update(ctx) { it.copy(notchMode = v) } }
-                          Tgl("الإشعارات فقط (بدون ساعة)", cfg.notificationsOnly) { v -> IslandState.update(ctx) { it.copy(notificationsOnly = v) } }
-                          if (cfg.notificationsOnly) {
-                              Tgl("إخفاء تمامًا عند عدم وجود إشعار", cfg.hideCompletelyWhenIdle) { v -> IslandState.update(ctx) { it.copy(hideCompletelyWhenIdle = v) } }
-                          } else {
-                              Tgl("إظهار الثواني مع الساعة", cfg.showSeconds) { v -> IslandState.update(ctx) { it.copy(showSeconds = v) } }
-                              Tgl("نظام 24 ساعة", cfg.use24h) { v -> IslandState.update(ctx) { it.copy(use24h = v) } }
-                          }
-                      }
-                  }
-
-                  Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF15151D))) {
-                      Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                          Text("الحجم والطول والعرض", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color(0xFF93C5FD))
-                          SldPct("التكبير والتصغير العام", cfg.scale, 0.7f..1.5f) { v -> IslandState.update(ctx) { it.copy(scale = v) } }
-                          Sld("عرض النوتش/الكبسولة العادية", cfg.widthDp, 110f..260f) { v -> IslandState.update(ctx) { it.copy(widthDp = v) } }
-                          Sld("طول/ارتفاع العادية", cfg.heightDp, 26f..56f) { v -> IslandState.update(ctx) { it.copy(heightDp = v) } }
-                          Sld("عرض الإشعار الموسّع", cfg.expandedWidthDp, 240f..390f) { v -> IslandState.update(ctx) { it.copy(expandedWidthDp = v) } }
-                          Sld("طول/ارتفاع الإشعار الموسّع", cfg.expandedHeightDp, 72f..150f) { v -> IslandState.update(ctx) { it.copy(expandedHeightDp = v) } }
-                          SldSec("مدة ظهور الإشعار", cfg.durationSec, 2f..10f) { v -> IslandState.update(ctx) { it.copy(durationSec = v) } }
-                      }
-                  }
-
-                  Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF15151D))) {
-                      Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                          Text("ضبط مكان الكاميرا", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color(0xFF93C5FD))
-                          Sld("المسافة من الأعلى (للكبسولة فقط)", cfg.topOffsetDp, 0f..26f) { v -> IslandState.update(ctx) { it.copy(topOffsetDp = v) } }
-                          Sld("الإزاحة الأفقية", cfg.xOffsetDp, -35f..35f) { v -> IslandState.update(ctx) { it.copy(xOffsetDp = v) } }
-                          Sld("فراغ فتحة الكاميرا", cfg.camGapDp, 16f..68f) { v -> IslandState.update(ctx) { it.copy(camGapDp = v) } }
-                      }
-                  }
-              }
-          }
-
-          @Composable
-          private fun PermRow(title: String, ok: Boolean, onClick: () -> Unit) {
-              Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF1F202A)).padding(10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                  Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                      Box(Modifier.size(10.dp).clip(CircleShape).background(if (ok) Color(0xFF34C759) else Color(0xFFFF453A)))
-                      Text(title, fontSize = 13.sp, color = Color.White)
-                  }
-                  TextButton(onClick) { Text(if (ok) "مفعّل" else "تفعيل") }
-              }
-          }
-
-          @Composable
-          private fun Tgl(label: String, v: Boolean, onChange: (Boolean) -> Unit) {
-              Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                  Text(label, fontSize = 13.sp, color = Color.White)
-                  Switch(v, onChange)
-              }
-          }
-
-          @Composable
-          private fun Sld(label: String, v: Float, r: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
-              Column {
-                  Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                      Text(label, fontSize = 13.sp, color = Color.White)
-                      Text("${v.toInt()} dp", fontSize = 12.sp, color = Color(0xFF9CA3AF))
-                  }
-                  Slider(v, onChange, valueRange = r)
-              }
-          }
-
-          @Composable
-          private fun SldPct(label: String, v: Float, r: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
-              Column {
-                  Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                      Text(label, fontSize = 13.sp, color = Color.White)
-                      Text("${(v * 100).toInt()}%", fontSize = 12.sp, color = Color(0xFF9CA3AF))
-                  }
-                  Slider(v, onChange, valueRange = r)
-              }
-          }
-
-          @Composable
-          private fun SldSec(label: String, v: Float, r: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
-              Column {
-                  Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                      Text(label, fontSize = 13.sp, color = Color.White)
-                      Text("${String.format("%.1f", v)} ث", fontSize = 12.sp, color = Color(0xFF9CA3AF))
-                  }
-                  Slider(v, onChange, valueRange = r)
-              }
-          }
-
-          private fun checkNoti(ctx: Context): Boolean =
-              Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")?.contains(ctx.packageName) == true
-
-          private fun checkAcc(ctx: Context): Boolean {
-              val exp = ComponentName(ctx, IslandOverlayService::class.java).flattenToString()
-              val s = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
-              val sp = TextUtils.SimpleStringSplitter(':').apply { setString(s) }
-              while (sp.hasNext()) if (sp.next().equals(exp, true)) return true
-              return false
-          }
-          EOF
-
-      - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace --no-daemon
-
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: SamsungIsland-v2.1-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 30
+                          IslandMode.TIMER_COMPACT -> timer?.let { t ->
+                              Row(Modifier.fillMaxSize(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                  TimerDot

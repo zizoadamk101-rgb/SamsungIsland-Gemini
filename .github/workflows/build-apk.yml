@@ -1,0 +1,619 @@
+name: Build Samsung Island APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Generate Project Files
+        run: |
+          mkdir -p app/src/main/java/com/example/samsungisland
+          mkdir -p app/src/main/res/xml app/src/main/res/values app/src/main/res/drawable app/src/main/res/mipmap-anydpi-v26
+
+          cat << 'EOF' > settings.gradle.kts
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "SamsungIsland"
+          include(":app")
+          EOF
+
+          cat << 'EOF' > build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.7.2" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+          }
+          EOF
+
+          cat << 'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          android.nonTransitiveRClass=true
+          EOF
+
+          cat << 'EOF' > app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("org.jetbrains.kotlin.plugin.compose")
+          }
+          android {
+              namespace = "com.example.samsungisland"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.example.samsungisland"
+                  minSdk = 29
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+              buildFeatures { compose = true }
+          }
+          dependencies {
+              implementation("androidx.core:core-ktx:1.15.0")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+              implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
+              implementation("androidx.savedstate:savedstate-ktx:1.2.1")
+              implementation("androidx.activity:activity-compose:1.9.3")
+              implementation(platform("androidx.compose:compose-bom:2024.11.00"))
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.ui:ui-graphics")
+              implementation("androidx.compose.material3:material3")
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <application
+                  android:allowBackup="true"
+                  android:icon="@mipmap/ic_launcher"
+                  android:label="Samsung Island"
+                  android:roundIcon="@mipmap/ic_launcher_round"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.SamsungIsland">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".IslandOverlayService"
+                      android:exported="false"
+                      android:label="Samsung Island Overlay"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_service_config" />
+                  </service>
+                  <service
+                      android:name=".IslandNotificationListener"
+                      android:exported="false"
+                      android:label="Samsung Island Notifications"
+                      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.service.notification.NotificationListenerService" />
+                      </intent-filter>
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/accessibility_service_config.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault"
+              android:canRetrieveWindowContent="false"
+              android:notificationTimeout="100" />
+          EOF
+
+          cat << 'EOF' > app/src/main/res/values/themes.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="Theme.SamsungIsland" parent="android:Theme.Material.NoActionBar">
+                  <item name="android:statusBarColor">#0A0A0F</item>
+                  <item name="android:navigationBarColor">#0A0A0F</item>
+              </style>
+          </resources>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/drawable/ic_launcher_foreground.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#000000" android:pathData="M24,42 h60 a12,12 0 0 1 0,24 h-60 a12,12 0 0 1 0,-24 z" />
+              <path android:fillColor="#34C759" android:pathData="M34,54 a5,5 0 1 0 10,0 a5,5 0 1 0 -10,0 z" />
+              <path android:fillColor="#FFFFFF" android:pathData="M67,50 h14 v3 h-14 z M67,55 h10 v3 h-10 z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@android:color/white" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
+          EOF
+
+          cp app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+
+          cat << 'EOF' > app/src/main/java/com/example/samsungisland/IslandState.kt
+          package com.example.samsungisland
+
+          import android.content.Context
+          import android.os.Build
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+
+          data class IslandNoti(
+              val id: Long = System.currentTimeMillis(),
+              val appName: String,
+              val title: String,
+              val text: String
+          )
+
+          data class IslandCfg(
+              val enabled: Boolean = true,
+              val notchMode: Boolean = false,
+              val showSeconds: Boolean = false,
+              val use24h: Boolean = false,
+              val widthDp: Float = 156f,
+              val heightDp: Float = 36f,
+              val topOffsetDp: Float = 6f,
+              val xOffsetDp: Float = 0f,
+              val camGapDp: Float = 32f
+          )
+
+          object IslandState {
+              private val _cfg = MutableStateFlow(IslandCfg())
+              val cfg = _cfg.asStateFlow()
+              private val _noti = MutableStateFlow<IslandNoti?>(null)
+              val noti = _noti.asStateFlow()
+              private val _connected = MutableStateFlow(false)
+              val connected = _connected.asStateFlow()
+
+              fun isSamsung() = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+              fun setConnected(v: Boolean) { _connected.value = v }
+              fun show(n: IslandNoti) { _noti.value = n }
+              fun clear() { _noti.value = null }
+
+              fun load(ctx: Context) {
+                  val p = ctx.getSharedPreferences("island_prefs", Context.MODE_PRIVATE)
+                  _cfg.value = IslandCfg(
+                      enabled = p.getBoolean("enabled", true),
+                      notchMode = p.getBoolean("notchMode", false),
+                      showSeconds = p.getBoolean("showSeconds", false),
+                      use24h = p.getBoolean("use24h", false),
+                      widthDp = p.getFloat("widthDp", 156f),
+                      heightDp = p.getFloat("heightDp", 36f),
+                      topOffsetDp = p.getFloat("topOffsetDp", 6f),
+                      xOffsetDp = p.getFloat("xOffsetDp", 0f),
+                      camGapDp = p.getFloat("camGapDp", 32f)
+                  )
+              }
+
+              fun update(ctx: Context, fn: (IslandCfg) -> IslandCfg) {
+                  val c = fn(_cfg.value)
+                  _cfg.value = c
+                  ctx.getSharedPreferences("island_prefs", Context.MODE_PRIVATE).edit()
+                      .putBoolean("enabled", c.enabled)
+                      .putBoolean("notchMode", c.notchMode)
+                      .putBoolean("showSeconds", c.showSeconds)
+                      .putBoolean("use24h", c.use24h)
+                      .putFloat("widthDp", c.widthDp)
+                      .putFloat("heightDp", c.heightDp)
+                      .putFloat("topOffsetDp", c.topOffsetDp)
+                      .putFloat("xOffsetDp", c.xOffsetDp)
+                      .putFloat("camGapDp", c.camGapDp)
+                      .apply()
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/samsungisland/DynamicIslandUI.kt
+          package com.example.samsungisland
+
+          import androidx.compose.animation.AnimatedContent
+          import androidx.compose.animation.core.Spring
+          import androidx.compose.animation.core.animateDpAsState
+          import androidx.compose.animation.core.spring
+          import androidx.compose.animation.fadeIn
+          import androidx.compose.animation.fadeOut
+          import androidx.compose.animation.togetherWith
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.border
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.interaction.MutableInteractionSource
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import kotlinx.coroutines.delay
+          import java.text.SimpleDateFormat
+          import java.util.*
+
+          @Composable
+          fun DynamicIslandOverlay() {
+              val cfg by IslandState.cfg.collectAsState()
+              val noti by IslandState.noti.collectAsState()
+              var expanded by remember { mutableStateOf(false) }
+              if (!cfg.enabled) return
+
+              var clock by remember(cfg.showSeconds, cfg.use24h) {
+                  mutableStateOf(fmtClock(cfg.showSeconds, cfg.use24h))
+              }
+              LaunchedEffect(cfg.showSeconds, cfg.use24h) {
+                  while (true) {
+                      clock = fmtClock(cfg.showSeconds, cfg.use24h)
+                      delay(if (cfg.showSeconds) 500L else 1000L)
+                  }
+              }
+              LaunchedEffect(noti?.id) {
+                  if (noti != null) {
+                      expanded = true
+                      delay(5000L)
+                      expanded = false
+                      delay(300L)
+                      IslandState.clear()
+                  }
+              }
+
+              val w by animateDpAsState(
+                  if (expanded && noti != null) 340.dp else if (cfg.notchMode) (cfg.widthDp + 40f).dp else cfg.widthDp.dp,
+                  spring(0.72f, Spring.StiffnessMediumLow), label = "w"
+              )
+              val h by animateDpAsState(
+                  if (expanded && noti != null) 92.dp else cfg.heightDp.dp,
+                  spring(0.75f, Spring.StiffnessMediumLow), label = "h"
+              )
+              val topR by animateDpAsState(if (cfg.notchMode && !expanded) 0.dp else 28.dp, label = "tr")
+              val botR by animateDpAsState(if (expanded) 30.dp else if (cfg.notchMode) 20.dp else 28.dp, label = "br")
+              val shape = RoundedCornerShape(topR, topR, botR, botR)
+
+              Box(
+                  modifier = Modifier
+                      .padding(top = if (cfg.notchMode && !expanded) 0.dp else cfg.topOffsetDp.dp)
+                      .offset(x = cfg.xOffsetDp.dp)
+                      .size(w, h)
+                      .clip(shape)
+                      .background(Color.Black)
+                      .border(if (expanded) 0.6.dp else 0.dp, if (expanded) Color(0x33FFFFFF) else Color.Transparent, shape)
+                      .clickable(remember { MutableInteractionSource() }, null) {
+                          if (noti != null) expanded = !expanded
+                      }
+                      .padding(horizontal = 14.dp, vertical = 6.dp),
+                  contentAlignment = Alignment.Center
+              ) {
+                  AnimatedContent(expanded && noti != null, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "c") { isExp ->
+                      if (isExp && noti != null) {
+                          Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+                              Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                      Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF34C759)))
+                                      Text(noti!!.appName, color = Color(0xFFAEAEB2), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                  }
+                                  Text(clock, color = Color(0xFF8E8E93), fontSize = 11.sp)
+                              }
+                              Spacer(Modifier.height(4.dp))
+                              Text(noti!!.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                              if (noti!!.text.isNotBlank()) {
+                                  Text(noti!!.text, color = Color(0xFFD1D1D6), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                              }
+                          }
+                      } else {
+                          Row(Modifier.fillMaxSize(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                              Text(clock, color = Color.White, fontSize = if (cfg.showSeconds) 11.sp else 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                              Spacer(Modifier.width(cfg.camGapDp.dp))
+                              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                  Box(Modifier.size(7.dp).clip(CircleShape).background(if (noti != null) Color(0xFF34C759) else Color(0xFF2C2C2E)))
+                                  Text(if (noti != null) "إشعار" else SimpleDateFormat("EEE", Locale.ENGLISH).format(Date()), color = if (noti != null) Color(0xFF34C759) else Color(0xFF8E8E93), fontSize = 10.sp)
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          private fun fmtClock(sec: Boolean, h24: Boolean): String {
+              val p = when {
+                  h24 && sec -> "HH:mm:ss"
+                  h24 -> "HH:mm"
+                  sec -> "h:mm:ss"
+                  else -> "h:mm"
+              }
+              return SimpleDateFormat(p, Locale.ENGLISH).format(Date())
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/samsungisland/IslandNotificationListener.kt
+          package com.example.samsungisland
+
+          import android.app.Notification
+          import android.service.notification.NotificationListenerService
+          import android.service.notification.StatusBarNotification
+
+          class IslandNotificationListener : NotificationListenerService() {
+              override fun onNotificationPosted(sbn: StatusBarNotification) {
+                  if (!IslandState.isSamsung() || sbn.packageName == packageName) return
+                  val n = sbn.notification ?: return
+                  if ((n.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
+                  val e = n.extras ?: return
+                  val title = e.getString(Notification.EXTRA_TITLE)?.trim().orEmpty()
+                  val text = e.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+                  if (title.isEmpty() && text.isEmpty()) return
+                  val app = runCatching {
+                      packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
+                  }.getOrDefault("إشعار")
+                  IslandState.show(IslandNoti(appName = app, title = title.ifEmpty { app }, text = text))
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/samsungisland/IslandOverlayService.kt
+          package com.example.samsungisland
+
+          import android.accessibilityservice.AccessibilityService
+          import android.graphics.PixelFormat
+          import android.view.Gravity
+          import android.view.WindowManager
+          import android.view.accessibility.AccessibilityEvent
+          import androidx.compose.ui.platform.ComposeView
+          import androidx.lifecycle.*
+          import androidx.savedstate.SavedStateRegistry
+          import androidx.savedstate.SavedStateRegistryController
+          import androidx.savedstate.SavedStateRegistryOwner
+          import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+
+          class IslandOverlayService : AccessibilityService(),
+              LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
+              private var wm: WindowManager? = null
+              private var view: ComposeView? = null
+              private val lc = LifecycleRegistry(this)
+              private val vs = ViewModelStore()
+              private val ss = SavedStateRegistryController.create(this)
+              override val lifecycle: Lifecycle get() = lc
+              override val viewModelStore: ViewModelStore get() = vs
+              override val savedStateRegistry: SavedStateRegistry get() = ss.savedStateRegistry
+
+              override fun onServiceConnected() {
+                  super.onServiceConnected()
+                  if (!IslandState.isSamsung()) { disableSelf(); return }
+                  IslandState.load(this)
+                  IslandState.setConnected(true)
+                  ss.performRestore(null)
+                  lc.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+                  lc.handleLifecycleEvent(Lifecycle.Event.ON_START)
+                  lc.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+                  wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  val lp = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                      layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                  }
+                  view = ComposeView(this).apply {
+                      setViewTreeLifecycleOwner(this@IslandOverlayService)
+                      setViewTreeViewModelStoreOwner(this@IslandOverlayService)
+                      setViewTreeSavedStateRegistryOwner(this@IslandOverlayService)
+                      setContent { DynamicIslandOverlay() }
+                  }
+                  runCatching { wm?.addView(view, lp) }
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+              override fun onInterrupt() = Unit
+              override fun onDestroy() {
+                  super.onDestroy()
+                  IslandState.setConnected(false)
+                  view?.let { runCatching { wm?.removeView(it) } }
+                  lc.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+                  vs.clear()
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/samsungisland/MainActivity.kt
+          package com.example.samsungisland
+
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.Intent
+          import android.os.Build
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.text.TextUtils
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.platform.LocalLayoutDirection
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.LayoutDirection
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  IslandState.load(this)
+                  setContent {
+                      CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                          MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF0A0A0F), surface = Color(0xFF15151D), primary = Color(0xFF3B82F6))) {
+                              Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                                  if (IslandState.isSamsung()) SettingsUI() else UnsupportedUI()
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun UnsupportedUI() {
+              Column(Modifier.fillMaxSize().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                  Text("لهواتف سامسونج فقط", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                  Spacer(Modifier.height(10.dp))
+                  Text("الجهاز الحالي غير مدعوم: ${Build.MANUFACTURER} ${Build.MODEL}", color = Color(0xFF9CA3AF))
+              }
+          }
+
+          @Composable
+          private fun SettingsUI() {
+              val ctx = LocalContext.current
+              val cfg by IslandState.cfg.collectAsState()
+              val conn by IslandState.connected.collectAsState()
+              var hasNoti by remember { mutableStateOf(checkNoti(ctx)) }
+              var hasAcc by remember { mutableStateOf(checkAcc(ctx)) }
+              LaunchedEffect(conn) { hasNoti = checkNoti(ctx); hasAcc = checkAcc(ctx) }
+
+              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                  Text("Samsung Island", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                  Text("ساعة وإشعارات زي الآيفون — ${Build.MODEL}", fontSize = 13.sp, color = Color(0xFF9CA3AF))
+
+                  Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF15151D))) {
+                      Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                          PermRow("إمكانية الوصول (العرض فوق الكاميرا)", hasAcc || conn) { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                          PermRow("الوصول للإشعارات", hasNoti) { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              OutlinedButton({ hasAcc = checkAcc(ctx); hasNoti = checkNoti(ctx) }, Modifier.weight(1f)) { Text("تحديث") }
+                              Button({ IslandState.show(IslandNoti(appName = "واتساب", title = "تجربة Dynamic Island", text = "الكبسولة والساعة شغالة بنجاح!")) }, Modifier.weight(1f)) { Text("تجربة إشعار") }
+                          }
+                      }
+                  }
+
+                  Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF15151D))) {
+                      Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                          Tgl("تفعيل الكبسولة", cfg.enabled) { v -> IslandState.update(ctx) { it.copy(enabled = v) } }
+                          Tgl("وضع النوتش (ملتصق بالأعلى)", cfg.notchMode) { v -> IslandState.update(ctx) { it.copy(notchMode = v) } }
+                          Tgl("إظهار الثواني", cfg.showSeconds) { v -> IslandState.update(ctx) { it.copy(showSeconds = v) } }
+                          Tgl("نظام 24 ساعة", cfg.use24h) { v -> IslandState.update(ctx) { it.copy(use24h = v) } }
+                      }
+                  }
+
+                  Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF15151D))) {
+                      Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                          Sld("العرض", cfg.widthDp, 120f..260f) { v -> IslandState.update(ctx) { it.copy(widthDp = v) } }
+                          Sld("الارتفاع", cfg.heightDp, 28f..54f) { v -> IslandState.update(ctx) { it.copy(heightDp = v) } }
+                          Sld("المسافة من الأعلى", cfg.topOffsetDp, 0f..24f) { v -> IslandState.update(ctx) { it.copy(topOffsetDp = v) } }
+                          Sld("الإزاحة الأفقية", cfg.xOffsetDp, -30f..30f) { v -> IslandState.update(ctx) { it.copy(xOffsetDp = v) } }
+                          Sld("فراغ الكاميرا", cfg.camGapDp, 16f..64f) { v -> IslandState.update(ctx) { it.copy(camGapDp = v) } }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun PermRow(title: String, ok: Boolean, onClick: () -> Unit) {
+              Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF1F202A)).padding(10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                  Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      Box(Modifier.size(10.dp).clip(CircleShape).background(if (ok) Color(0xFF34C759) else Color(0xFFFF453A)))
+                      Text(title, fontSize = 13.sp, color = Color.White)
+                  }
+                  TextButton(onClick) { Text(if (ok) "مفعّل" else "تفعيل") }
+              }
+          }
+
+          @Composable
+          private fun Tgl(label: String, v: Boolean, onChange: (Boolean) -> Unit) {
+              Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                  Text(label, fontSize = 13.sp, color = Color.White)
+                  Switch(v, onChange)
+              }
+          }
+
+          @Composable
+          private fun Sld(label: String, v: Float, r: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+              Column {
+                  Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                      Text(label, fontSize = 13.sp, color = Color.White)
+                      Text("${v.toInt()} dp", fontSize = 12.sp, color = Color(0xFF9CA3AF))
+                  }
+                  Slider(v, onChange, valueRange = r)
+              }
+          }
+
+          private fun checkNoti(ctx: Context): Boolean =
+              Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")?.contains(ctx.packageName) == true
+
+          private fun checkAcc(ctx: Context): Boolean {
+              val exp = ComponentName(ctx, IslandOverlayService::class.java).flattenToString()
+              val s = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+              val sp = TextUtils.SimpleStringSplitter(':').apply { setString(s) }
+              while (sp.hasNext()) if (sp.next().equals(exp, true)) return true
+              return false
+          }
+          EOF
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace --no-daemon
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SamsungIsland-Debug-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30

@@ -1,4 +1,4 @@
-name: Build Samsung Island APK
+name: Build Samsung Island APK v2.1
 
 on:
   push:
@@ -15,10 +15,9 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
-     
+
       - name: Accept Android Licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -70,8 +69,8 @@ jobs:
                   applicationId = "com.example.samsungisland"
                   minSdk = 29
                   targetSdk = 35
-                  versionCode = 1
-                  versionName = "1.0.0"
+                  versionCode = 3
+                  versionName = "2.1.0"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -193,14 +192,20 @@ jobs:
 
           data class IslandCfg(
               val enabled: Boolean = true,
-              val notchMode: Boolean = false,
+              val notificationsOnly: Boolean = false,
+              val hideCompletelyWhenIdle: Boolean = true,
+              val notchMode: Boolean = true,
               val showSeconds: Boolean = false,
               val use24h: Boolean = false,
+              val scale: Float = 1.0f,
               val widthDp: Float = 156f,
               val heightDp: Float = 36f,
+              val expandedWidthDp: Float = 344f,
+              val expandedHeightDp: Float = 96f,
               val topOffsetDp: Float = 6f,
               val xOffsetDp: Float = 0f,
-              val camGapDp: Float = 32f
+              val camGapDp: Float = 32f,
+              val durationSec: Float = 4.5f
           )
 
           object IslandState {
@@ -217,33 +222,45 @@ jobs:
               fun clear() { _noti.value = null }
 
               fun load(ctx: Context) {
-                  val p = ctx.getSharedPreferences("island_prefs", Context.MODE_PRIVATE)
+                  val p = ctx.getSharedPreferences("island_prefs_v21", Context.MODE_PRIVATE)
                   _cfg.value = IslandCfg(
                       enabled = p.getBoolean("enabled", true),
-                      notchMode = p.getBoolean("notchMode", false),
+                      notificationsOnly = p.getBoolean("notificationsOnly", false),
+                      hideCompletelyWhenIdle = p.getBoolean("hideCompletelyWhenIdle", true),
+                      notchMode = p.getBoolean("notchMode", true),
                       showSeconds = p.getBoolean("showSeconds", false),
                       use24h = p.getBoolean("use24h", false),
+                      scale = p.getFloat("scale", 1.0f),
                       widthDp = p.getFloat("widthDp", 156f),
                       heightDp = p.getFloat("heightDp", 36f),
+                      expandedWidthDp = p.getFloat("expandedWidthDp", 344f),
+                      expandedHeightDp = p.getFloat("expandedHeightDp", 96f),
                       topOffsetDp = p.getFloat("topOffsetDp", 6f),
                       xOffsetDp = p.getFloat("xOffsetDp", 0f),
-                      camGapDp = p.getFloat("camGapDp", 32f)
+                      camGapDp = p.getFloat("camGapDp", 32f),
+                      durationSec = p.getFloat("durationSec", 4.5f)
                   )
               }
 
               fun update(ctx: Context, fn: (IslandCfg) -> IslandCfg) {
                   val c = fn(_cfg.value)
                   _cfg.value = c
-                  ctx.getSharedPreferences("island_prefs", Context.MODE_PRIVATE).edit()
+                  ctx.getSharedPreferences("island_prefs_v21", Context.MODE_PRIVATE).edit()
                       .putBoolean("enabled", c.enabled)
+                      .putBoolean("notificationsOnly", c.notificationsOnly)
+                      .putBoolean("hideCompletelyWhenIdle", c.hideCompletelyWhenIdle)
                       .putBoolean("notchMode", c.notchMode)
                       .putBoolean("showSeconds", c.showSeconds)
                       .putBoolean("use24h", c.use24h)
+                      .putFloat("scale", c.scale)
                       .putFloat("widthDp", c.widthDp)
                       .putFloat("heightDp", c.heightDp)
+                      .putFloat("expandedWidthDp", c.expandedWidthDp)
+                      .putFloat("expandedHeightDp", c.expandedHeightDp)
                       .putFloat("topOffsetDp", c.topOffsetDp)
                       .putFloat("xOffsetDp", c.xOffsetDp)
                       .putFloat("camGapDp", c.camGapDp)
+                      .putFloat("durationSec", c.durationSec)
                       .apply()
               }
           }
@@ -255,13 +272,18 @@ jobs:
           import androidx.compose.animation.AnimatedContent
           import androidx.compose.animation.core.Spring
           import androidx.compose.animation.core.animateDpAsState
+          import androidx.compose.animation.core.animateFloatAsState
           import androidx.compose.animation.core.spring
+          import androidx.compose.animation.core.tween
           import androidx.compose.animation.fadeIn
           import androidx.compose.animation.fadeOut
+          import androidx.compose.animation.scaleIn
+          import androidx.compose.animation.scaleOut
           import androidx.compose.animation.togetherWith
           import androidx.compose.foundation.background
           import androidx.compose.foundation.border
           import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.gestures.detectVerticalDragGestures
           import androidx.compose.foundation.interaction.MutableInteractionSource
           import androidx.compose.foundation.layout.*
           import androidx.compose.foundation.shape.CircleShape
@@ -270,8 +292,11 @@ jobs:
           import androidx.compose.runtime.*
           import androidx.compose.ui.Alignment
           import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.alpha
           import androidx.compose.ui.draw.clip
           import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.graphicsLayer
+          import androidx.compose.ui.input.pointer.pointerInput
           import androidx.compose.ui.text.font.FontWeight
           import androidx.compose.ui.text.style.TextOverflow
           import androidx.compose.ui.unit.dp
@@ -285,76 +310,214 @@ jobs:
               val cfg by IslandState.cfg.collectAsState()
               val noti by IslandState.noti.collectAsState()
               var expanded by remember { mutableStateOf(false) }
+
               if (!cfg.enabled) return
 
               var clock by remember(cfg.showSeconds, cfg.use24h) {
                   mutableStateOf(fmtClock(cfg.showSeconds, cfg.use24h))
               }
-              LaunchedEffect(cfg.showSeconds, cfg.use24h) {
-                  while (true) {
-                      clock = fmtClock(cfg.showSeconds, cfg.use24h)
-                      delay(if (cfg.showSeconds) 500L else 1000L)
-                  }
-              }
-              LaunchedEffect(noti?.id) {
-                  if (noti != null) {
-                      expanded = true
-                      delay(5000L)
-                      expanded = false
-                      delay(300L)
-                      IslandState.clear()
+              LaunchedEffect(cfg.showSeconds, cfg.use24h, cfg.notificationsOnly) {
+                  if (!cfg.notificationsOnly) {
+                      while (true) {
+                          clock = fmtClock(cfg.showSeconds, cfg.use24h)
+                          delay(if (cfg.showSeconds) 500L else 1000L)
+                      }
                   }
               }
 
-              val w by animateDpAsState(
-                  if (expanded && noti != null) 340.dp else if (cfg.notchMode) (cfg.widthDp + 40f).dp else cfg.widthDp.dp,
-                  spring(0.72f, Spring.StiffnessMediumLow), label = "w"
+              LaunchedEffect(noti?.id) {
+                  if (noti != null) {
+                      expanded = true
+                      delay((cfg.durationSec * 1000L).toLong())
+                      expanded = false
+                      delay(420L)
+                      IslandState.clear()
+                  } else {
+                      expanded = false
+                  }
+              }
+
+              val hideIdle = cfg.notificationsOnly && cfg.hideCompletelyWhenIdle && noti == null && !expanded
+
+              val liquidSpringDp = spring<androidx.compose.ui.unit.Dp>(
+                  dampingRatio = 0.68f,
+                  stiffness = Spring.StiffnessMediumLow
               )
-              val h by animateDpAsState(
-                  if (expanded && noti != null) 92.dp else cfg.heightDp.dp,
-                  spring(0.75f, Spring.StiffnessMediumLow), label = "h"
+              val liquidSpringFloat = spring<Float>(
+                  dampingRatio = 0.72f,
+                  stiffness = Spring.StiffnessMediumLow
               )
-              val topR by animateDpAsState(if (cfg.notchMode && !expanded) 0.dp else 28.dp, label = "tr")
-              val botR by animateDpAsState(if (expanded) 30.dp else if (cfg.notchMode) 20.dp else 28.dp, label = "br")
+
+              val targetW = when {
+                  expanded && noti != null -> cfg.expandedWidthDp * cfg.scale
+                  hideIdle -> 34f * cfg.scale
+                  cfg.notificationsOnly -> 76f * cfg.scale
+                  cfg.notchMode -> (cfg.widthDp + 38f) * cfg.scale
+                  else -> cfg.widthDp * cfg.scale
+              }
+
+              val targetH = when {
+                  expanded && noti != null -> cfg.expandedHeightDp * cfg.scale
+                  hideIdle -> 28f * cfg.scale
+                  else -> cfg.heightDp * cfg.scale
+              }
+
+              val w by animateDpAsState(targetW.dp, liquidSpringDp, label = "w")
+              val h by animateDpAsState(targetH.dp, liquidSpringDp, label = "h")
+              val alpha by animateFloatAsState(
+                  targetValue = if (hideIdle) 0f else 1f,
+                  animationSpec = if (hideIdle) tween(260) else liquidSpringFloat,
+                  label = "alpha"
+              )
+              val popScale by animateFloatAsState(
+                  targetValue = if (expanded) 1.0f else if (hideIdle) 0.75f else 1.0f,
+                  animationSpec = liquidSpringFloat,
+                  label = "popScale"
+              )
+
+              // النوتش يبقى ملتصقًا بأعلى الشاشة حتى وقت توسّع الإشعار
+              val topR by animateDpAsState(
+                  if (cfg.notchMode) 0.dp else (30f * cfg.scale).dp,
+                  liquidSpringDp, label = "tr"
+              )
+              val botR by animateDpAsState(
+                  if (cfg.notchMode) {
+                      if (expanded) (28f * cfg.scale).dp else (20f * cfg.scale).dp
+                  } else {
+                      if (expanded) (32f * cfg.scale).dp else (30f * cfg.scale).dp
+                  },
+                  liquidSpringDp, label = "br"
+              )
               val shape = RoundedCornerShape(topR, topR, botR, botR)
 
               Box(
                   modifier = Modifier
-                      .padding(top = if (cfg.notchMode && !expanded) 0.dp else cfg.topOffsetDp.dp)
+                      .padding(top = if (cfg.notchMode) 0.dp else cfg.topOffsetDp.dp)
                       .offset(x = cfg.xOffsetDp.dp)
+                      .graphicsLayer {
+                          scaleX = popScale
+                          scaleY = popScale
+                      }
+                      .alpha(alpha)
                       .size(w, h)
                       .clip(shape)
                       .background(Color.Black)
-                      .border(if (expanded) 0.6.dp else 0.dp, if (expanded) Color(0x33FFFFFF) else Color.Transparent, shape)
+                      .border(
+                          width = if (expanded && !cfg.notchMode) 0.7.dp else 0.dp,
+                          color = if (expanded && !cfg.notchMode) Color(0x38FFFFFF) else Color.Transparent,
+                          shape = shape
+                      )
+                      .pointerInput(noti?.id) {
+                          detectVerticalDragGestures { _, dragAmount ->
+                              if (dragAmount < -18f && noti != null) {
+                                  expanded = false
+                                  IslandState.clear()
+                              }
+                          }
+                      }
                       .clickable(remember { MutableInteractionSource() }, null) {
                           if (noti != null) expanded = !expanded
                       }
-                      .padding(horizontal = 14.dp, vertical = 6.dp),
+                      .padding(
+                          start = (14f * cfg.scale).dp,
+                          end = (14f * cfg.scale).dp,
+                          top = if (cfg.notchMode && expanded) (14f * cfg.scale).dp else (6f * cfg.scale).dp,
+                          bottom = (6f * cfg.scale).dp
+                      ),
                   contentAlignment = Alignment.Center
               ) {
-                  AnimatedContent(expanded && noti != null, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "c") { isExp ->
-                      if (isExp && noti != null) {
-                          Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-                              Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                      Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF34C759)))
-                                      Text(noti!!.appName, color = Color(0xFFAEAEB2), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                  AnimatedContent(
+                      targetState = when {
+                          expanded && noti != null -> "expanded"
+                          cfg.notificationsOnly -> "noti_idle"
+                          else -> "clock_idle"
+                      },
+                      transitionSpec = {
+                          (fadeIn(tween(220, delayMillis = 50)) + scaleIn(tween(240), initialScale = 0.88f)) togetherWith
+                              (fadeOut(tween(140)) + scaleOut(tween(160), targetScale = 0.90f))
+                      },
+                      label = "content"
+                  ) { mode ->
+                      when (mode) {
+                          "expanded" -> noti?.let { n ->
+                              Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+                                  Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                          Box(
+                                              Modifier
+                                                  .size((8f * cfg.scale).dp)
+                                                  .clip(CircleShape)
+                                                  .background(Color(0xFF34C759))
+                                          )
+                                          Text(
+                                              text = n.appName,
+                                              color = Color(0xFFAEAEB2),
+                                              fontSize = (11f * cfg.scale).sp,
+                                              fontWeight = FontWeight.SemiBold,
+                                              maxLines = 1
+                                          )
+                                      }
+                                      Text(
+                                          text = fmtClock(false, cfg.use24h),
+                                          color = Color(0xFF8E8E93),
+                                          fontSize = (10.5f * cfg.scale).sp
+                                      )
                                   }
-                                  Text(clock, color = Color(0xFF8E8E93), fontSize = 11.sp)
-                              }
-                              Spacer(Modifier.height(4.dp))
-                              Text(noti!!.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                              if (noti!!.text.isNotBlank()) {
-                                  Text(noti!!.text, color = Color(0xFFD1D1D6), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                  Spacer(Modifier.height((4f * cfg.scale).dp))
+                                  Text(
+                                      text = n.title,
+                                      color = Color.White,
+                                      fontSize = (14f * cfg.scale).sp,
+                                      fontWeight = FontWeight.Bold,
+                                      maxLines = 1,
+                                      overflow = TextOverflow.Ellipsis
+                                  )
+                                  if (n.text.isNotBlank()) {
+                                      Text(
+                                          text = n.text,
+                                          color = Color(0xFFD1D1D6),
+                                          fontSize = (12f * cfg.scale).sp,
+                                          maxLines = 2,
+                                          overflow = TextOverflow.Ellipsis
+                                      )
+                                  }
                               }
                           }
-                      } else {
-                          Row(Modifier.fillMaxSize(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                              Text(clock, color = Color.White, fontSize = if (cfg.showSeconds) 11.sp else 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                              Spacer(Modifier.width(cfg.camGapDp.dp))
-                              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                  Box(Modifier.size(7.dp).clip(CircleShape).background(if (noti != null) Color(0xFF34C759) else Color(0xFF2C2C2E)))
-                                  Text(if (noti != null) "إشعار" else SimpleDateFormat("EEE", Locale.ENGLISH).format(Date()), color = if (noti != null) Color(0xFF34C759) else Color(0xFF8E8E93), fontSize = 10.sp)
+                          "noti_idle" -> {
+                              Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+                                  if (noti != null) {
+                                      Box(
+                                          Modifier
+                                              .size((7f * cfg.scale).dp)
+                                              .clip(CircleShape)
+                                              .background(Color(0xFF34C759))
+                                      )
+                                  }
+                              }
+                          }
+                          else -> {
+                              Row(Modifier.fillMaxSize(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                  Text(
+                                      text = clock,
+                                      color = Color.White,
+                                      fontSize = ((if (cfg.showSeconds) 11f else 12.5f) * cfg.scale).sp,
+                                      fontWeight = FontWeight.SemiBold,
+                                      maxLines = 1
+                                  )
+                                  Spacer(Modifier.width((cfg.camGapDp * cfg.scale).dp))
+                                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                      Box(
+                                          Modifier
+                                              .size((7f * cfg.scale).dp)
+                                              .clip(CircleShape)
+                                              .background(if (noti != null) Color(0xFF34C759) else Color(0xFF2C2C2E))
+                                      )
+                                      Text(
+                                          text = if (noti != null) "إشعار" else SimpleDateFormat("EEE", Locale.ENGLISH).format(Date()),
+                                          color = if (noti != null) Color(0xFF34C759) else Color(0xFF8E8E93),
+                                          fontSize = (10f * cfg.scale).sp
+                                      )
+                                  }
                               }
                           }
                       }
@@ -532,8 +695,8 @@ jobs:
               LaunchedEffect(conn) { hasNoti = checkNoti(ctx); hasAcc = checkAcc(ctx) }
 
               Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                  Text("Samsung Island", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                  Text("ساعة وإشعارات زي الآيفون — ${Build.MODEL}", fontSize = 13.sp, color = Color(0xFF9CA3AF))
+                  Text("Samsung Island v2.1", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                  Text("نوتش ثابت بالأعلى + إشعارات سلسة — ${Build.MODEL}", fontSize = 13.sp, color = Color(0xFF9CA3AF))
 
                   Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF15151D))) {
                       Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -541,27 +704,52 @@ jobs:
                           PermRow("الوصول للإشعارات", hasNoti) { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
                           Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                               OutlinedButton({ hasAcc = checkAcc(ctx); hasNoti = checkNoti(ctx) }, Modifier.weight(1f)) { Text("تحديث") }
-                              Button({ IslandState.show(IslandNoti(appName = "واتساب", title = "تجربة Dynamic Island", text = "الكبسولة والساعة شغالة بنجاح!")) }, Modifier.weight(1f)) { Text("تجربة إشعار") }
+                              Button({
+                                  IslandState.show(
+                                      IslandNoti(
+                                          appName = "واتساب",
+                                          title = "تجربة v2.1 في النوتش",
+                                          text = "النوتش ثابت بالأعلى والإشعار يتمدد تحته بسلاسة!"
+                                      )
+                                  )
+                              }, Modifier.weight(1f)) { Text("تجربة إشعار") }
                           }
                       }
                   }
 
                   Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF15151D))) {
                       Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                          Tgl("تفعيل الكبسولة", cfg.enabled) { v -> IslandState.update(ctx) { it.copy(enabled = v) } }
-                          Tgl("وضع النوتش (ملتصق بالأعلى)", cfg.notchMode) { v -> IslandState.update(ctx) { it.copy(notchMode = v) } }
-                          Tgl("إظهار الثواني", cfg.showSeconds) { v -> IslandState.update(ctx) { it.copy(showSeconds = v) } }
-                          Tgl("نظام 24 ساعة", cfg.use24h) { v -> IslandState.update(ctx) { it.copy(use24h = v) } }
+                          Text("وضع العرض", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color(0xFF93C5FD))
+                          Tgl("تفعيل التطبيق", cfg.enabled) { v -> IslandState.update(ctx) { it.copy(enabled = v) } }
+                          Tgl("وضع النوتش (ملتصق بالأعلى دائمًا)", cfg.notchMode) { v -> IslandState.update(ctx) { it.copy(notchMode = v) } }
+                          Tgl("الإشعارات فقط (بدون ساعة)", cfg.notificationsOnly) { v -> IslandState.update(ctx) { it.copy(notificationsOnly = v) } }
+                          if (cfg.notificationsOnly) {
+                              Tgl("إخفاء تمامًا عند عدم وجود إشعار", cfg.hideCompletelyWhenIdle) { v -> IslandState.update(ctx) { it.copy(hideCompletelyWhenIdle = v) } }
+                          } else {
+                              Tgl("إظهار الثواني مع الساعة", cfg.showSeconds) { v -> IslandState.update(ctx) { it.copy(showSeconds = v) } }
+                              Tgl("نظام 24 ساعة", cfg.use24h) { v -> IslandState.update(ctx) { it.copy(use24h = v) } }
+                          }
                       }
                   }
 
                   Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF15151D))) {
                       Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                          Sld("العرض", cfg.widthDp, 120f..260f) { v -> IslandState.update(ctx) { it.copy(widthDp = v) } }
-                          Sld("الارتفاع", cfg.heightDp, 28f..54f) { v -> IslandState.update(ctx) { it.copy(heightDp = v) } }
-                          Sld("المسافة من الأعلى", cfg.topOffsetDp, 0f..24f) { v -> IslandState.update(ctx) { it.copy(topOffsetDp = v) } }
-                          Sld("الإزاحة الأفقية", cfg.xOffsetDp, -30f..30f) { v -> IslandState.update(ctx) { it.copy(xOffsetDp = v) } }
-                          Sld("فراغ الكاميرا", cfg.camGapDp, 16f..64f) { v -> IslandState.update(ctx) { it.copy(camGapDp = v) } }
+                          Text("الحجم والطول والعرض", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color(0xFF93C5FD))
+                          SldPct("التكبير والتصغير العام", cfg.scale, 0.7f..1.5f) { v -> IslandState.update(ctx) { it.copy(scale = v) } }
+                          Sld("عرض النوتش/الكبسولة العادية", cfg.widthDp, 110f..260f) { v -> IslandState.update(ctx) { it.copy(widthDp = v) } }
+                          Sld("طول/ارتفاع العادية", cfg.heightDp, 26f..56f) { v -> IslandState.update(ctx) { it.copy(heightDp = v) } }
+                          Sld("عرض الإشعار الموسّع", cfg.expandedWidthDp, 240f..390f) { v -> IslandState.update(ctx) { it.copy(expandedWidthDp = v) } }
+                          Sld("طول/ارتفاع الإشعار الموسّع", cfg.expandedHeightDp, 72f..150f) { v -> IslandState.update(ctx) { it.copy(expandedHeightDp = v) } }
+                          SldSec("مدة ظهور الإشعار", cfg.durationSec, 2f..10f) { v -> IslandState.update(ctx) { it.copy(durationSec = v) } }
+                      }
+                  }
+
+                  Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF15151D))) {
+                      Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                          Text("ضبط مكان الكاميرا", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color(0xFF93C5FD))
+                          Sld("المسافة من الأعلى (للكبسولة فقط)", cfg.topOffsetDp, 0f..26f) { v -> IslandState.update(ctx) { it.copy(topOffsetDp = v) } }
+                          Sld("الإزاحة الأفقية", cfg.xOffsetDp, -35f..35f) { v -> IslandState.update(ctx) { it.copy(xOffsetDp = v) } }
+                          Sld("فراغ فتحة الكاميرا", cfg.camGapDp, 16f..68f) { v -> IslandState.update(ctx) { it.copy(camGapDp = v) } }
                       }
                   }
               }
@@ -597,6 +785,28 @@ jobs:
               }
           }
 
+          @Composable
+          private fun SldPct(label: String, v: Float, r: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+              Column {
+                  Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                      Text(label, fontSize = 13.sp, color = Color.White)
+                      Text("${(v * 100).toInt()}%", fontSize = 12.sp, color = Color(0xFF9CA3AF))
+                  }
+                  Slider(v, onChange, valueRange = r)
+              }
+          }
+
+          @Composable
+          private fun SldSec(label: String, v: Float, r: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+              Column {
+                  Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                      Text(label, fontSize = 13.sp, color = Color.White)
+                      Text("${String.format("%.1f", v)} ث", fontSize = 12.sp, color = Color(0xFF9CA3AF))
+                  }
+                  Slider(v, onChange, valueRange = r)
+              }
+          }
+
           private fun checkNoti(ctx: Context): Boolean =
               Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")?.contains(ctx.packageName) == true
 
@@ -615,6 +825,6 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SamsungIsland-Debug-APK
+          name: SamsungIsland-v2.1-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
